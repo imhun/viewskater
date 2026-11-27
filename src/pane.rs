@@ -7,9 +7,10 @@ use eframe::egui;
 use crate::animation::{AnimationPlayer, AnimationPoll};
 use crate::cache::{self, Decoded, Loaded};
 use crate::decode::image_to_color_image;
+use crate::editor::{self, EditSession, EditorSettings};
 use crate::file_io;
 use crate::metadata::MetadataRecord;
-use crate::settings::{ImageDiscoveryOptions};
+use crate::settings::ImageDiscoveryOptions;
 use crate::view_animation::{Easing, ViewAnimation, ViewTransform};
 
 const MIN_ZOOM: f32 = 0.05;
@@ -48,6 +49,16 @@ impl Rotation {
         }
     }
 
+    /// 顺时针旋转的 90° 次数，供复制图片时复用显示方向。
+    fn quarter_turns(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Clockwise90 => 1,
+            Self::Clockwise180 => 2,
+            Self::Clockwise270 => 3,
+        }
+    }
+
     /// 旋转后的显示尺寸；90° / 270° 时宽高互换。
     fn size(self, size: egui::Vec2) -> egui::Vec2 {
         match self {
@@ -81,6 +92,9 @@ pub(crate) struct Pane {
     pub(crate) current_index: usize,
     pub(crate) current_texture: Option<egui::TextureHandle>,
     rotation: Rotation,
+    /// 当前栏的编辑会话；一个栏同一时间最多一个。
+    pub(crate) edit: Option<EditSession>,
+    edit_prev_rotation: Option<Rotation>,
     /// File facts and EXIF of the image on screen, from the same decode
     /// that produced `current_texture`. Set when the image changes, not
     /// when an animation frame swaps the texture. Present without a
@@ -126,6 +140,8 @@ impl Pane {
             current_index: 0,
             current_texture: None,
             rotation: Rotation::None,
+            edit: None,
+            edit_prev_rotation: None,
             current_record: None,
             animation: None,
             zoom: 1.0,
@@ -153,6 +169,8 @@ impl Pane {
         self.current_index = 0;
         self.current_texture = None;
         self.rotation = Rotation::None;
+        self.edit = None;
+        self.edit_prev_rotation = None;
         self.current_record = None;
         self.animation = None;
         self.zoom = 1.0;
@@ -173,6 +191,8 @@ impl Pane {
             log::error!("Path does not exist: {}", path.display());
             return;
         }
+        self.edit = None;
+        self.edit_prev_rotation = None;
 
         let (dir, target_filename) = file_io::resolve_path(path);
         self.image_paths = file_io::enumerate_images(&dir, discovery_options);
@@ -242,11 +262,17 @@ impl Pane {
                     .unwrap_or_else(|| "slider_sync".into());
 
                 let t2 = Instant::now();
-                let cached = self.decode_cache.insert(file_index, name, color_image, loaded.record);
+                let cached = self
+                    .decode_cache
+                    .insert(file_index, name, color_image, loaded.record);
                 let upload_ms = t2.elapsed().as_secs_f64() * 1000.0;
                 self.set_current(Some(cached), ctx);
                 if let Some((times, _)) = &mut self.sync_load_times {
-                    times.push(crate::bench::slider::SyncLoadTiming { decode_ms, convert_ms, upload_ms });
+                    times.push(crate::bench::slider::SyncLoadTiming {
+                        decode_ms,
+                        convert_ms,
+                        upload_ms,
+                    });
                 }
 
                 log::debug!(
@@ -274,7 +300,7 @@ impl Pane {
 
     /// 顺时针或逆时针旋转当前显示，不改动文件。
     pub(crate) fn rotate(&mut self, clockwise: bool) {
-        if self.current_texture.is_none() {
+        if self.current_texture.is_none() || self.edit.is_some() {
             return;
         }
         self.rotation = if clockwise {
@@ -289,6 +315,8 @@ impl Pane {
         if self.image_paths.is_empty() {
             return false;
         }
+        self.edit = None;
+        self.edit_prev_rotation = None;
         let new_index = (self.current_index as isize + delta)
             .clamp(0, self.image_paths.len() as isize - 1) as usize;
         if new_index == self.current_index {
@@ -333,6 +361,8 @@ impl Pane {
 
     pub(crate) fn jump_to(&mut self, index: usize, ctx: &egui::Context) {
         let index = index.min(self.image_paths.len().saturating_sub(1));
+        self.edit = None;
+        self.edit_prev_rotation = None;
         if index == self.current_index {
             return;
         }
@@ -399,7 +429,9 @@ impl Pane {
     }
 
     pub(crate) fn take_decode_times(&mut self) -> Vec<f64> {
-        self.cache.as_mut().map_or_else(Vec::new, |c| c.take_decode_times())
+        self.cache
+            .as_mut()
+            .map_or_else(Vec::new, |c| c.take_decode_times())
     }
 
     /// Empty the decode LRU so the next benchmark phase starts from the
@@ -414,7 +446,9 @@ impl Pane {
 
     /// Sync load timings and LRU hits since recording started or the last
     /// call.
-    pub(crate) fn take_sync_load_times(&mut self) -> (Vec<crate::bench::slider::SyncLoadTiming>, usize) {
+    pub(crate) fn take_sync_load_times(
+        &mut self,
+    ) -> (Vec<crate::bench::slider::SyncLoadTiming>, usize) {
         match &mut self.sync_load_times {
             Some((times, hits)) => (std::mem::take(times), std::mem::take(hits)),
             None => (Vec::new(), 0),
@@ -512,6 +546,8 @@ impl Pane {
     /// Drag the slider to `idx`. Returns true if image was loaded.
     pub(crate) fn apply_slider_target(&mut self, idx: usize, ctx: &egui::Context) -> bool {
         let clamped = idx.min(self.image_paths.len().saturating_sub(1));
+        self.edit = None;
+        self.edit_prev_rotation = None;
         if clamped == self.current_index {
             return false;
         }
@@ -522,10 +558,7 @@ impl Pane {
             self.reset_view();
         }
 
-        let found_in_cache = self
-            .cache
-            .as_ref()
-            .and_then(|c| c.loaded_for(clamped));
+        let found_in_cache = self.cache.as_ref().and_then(|c| c.loaded_for(clamped));
 
         if let Some(loaded) = found_in_cache {
             self.set_current(Some(loaded), ctx);
@@ -562,8 +595,139 @@ impl Pane {
         }
     }
 
+    /// 当前是否有编辑会话。
+    pub(crate) fn is_editing(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    pub(crate) fn edit_session(&self) -> Option<&EditSession> {
+        self.edit.as_ref()
+    }
+
+    pub(crate) fn edit_session_mut(&mut self) -> Option<&mut EditSession> {
+        self.edit.as_mut()
+    }
+
+    pub(crate) fn has_edit_text_input(&self) -> bool {
+        self.edit.as_ref().is_some_and(EditSession::has_text_input)
+    }
+
+    pub(crate) fn edit_is_dirty(&self) -> bool {
+        self.edit.as_ref().is_some_and(EditSession::is_dirty)
+    }
+
+    /// 进入编辑模式。读取全分辨率像素并烘焙 EXIF 方向与当前旋转。
+    pub(crate) fn begin_edit(
+        &mut self,
+        ctx: &egui::Context,
+        options: EditorSettings,
+    ) -> Result<(), String> {
+        if self.edit.is_some() {
+            return Ok(());
+        }
+        let path = self
+            .image_paths
+            .get(self.current_index)
+            .cloned()
+            .ok_or_else(|| "no image to edit".to_string())?;
+        if self.current_texture.is_none() {
+            return Err("this image cannot be edited".to_string());
+        }
+        if crate::raw::is_raw(&path) {
+            return Err("RAW files cannot be edited".to_string());
+        }
+        if file_io::is_animated(&path) {
+            return Err("animated images cannot be edited".to_string());
+        }
+
+        let loaded = file_io::load_image(&path);
+        let mut image = loaded
+            .image
+            .map_err(|e| format!("could not decode {}: {e}", path.display()))?;
+        image.apply_orientation(loaded.orientation);
+        let mut rgba = image.into_rgba8();
+        rgba = match self.rotation {
+            Rotation::None => rgba,
+            Rotation::Clockwise90 => image::imageops::rotate90(&rgba),
+            Rotation::Clockwise180 => image::imageops::rotate180(&rgba),
+            Rotation::Clockwise270 => image::imageops::rotate270(&rgba),
+        };
+
+        let source = Arc::new(rgba);
+        let color = editor::render::rgba_to_color_image(&source);
+        let texture = ctx.load_texture(
+            format!("edit-source-{}", path.display()),
+            color,
+            egui::TextureOptions::LINEAR,
+        );
+        let stamp = std::fs::metadata(&path)
+            .map(|m| (m.len(), m.modified().ok()))
+            .unwrap_or((0, None));
+        self.edit = Some(EditSession::new(path, source, texture, options, stamp));
+        self.edit_prev_rotation = Some(self.rotation);
+        self.rotation = Rotation::None;
+        self.zoom = 1.0;
+        self.pan = egui::Vec2::ZERO;
+        Ok(())
+    }
+
+    /// 结束编辑。`reload` 为 true 或保存过原图时，从磁盘重新加载当前图片。
+    pub(crate) fn finish_edit(&mut self, ctx: &egui::Context, reload: bool) {
+        let saved_overwrite = self.edit.as_ref().is_some_and(|e| e.saved_overwrite);
+        self.edit = None;
+        if saved_overwrite {
+            self.rotation = Rotation::None;
+        } else if let Some(rotation) = self.edit_prev_rotation.take() {
+            self.rotation = rotation;
+        }
+        self.edit_prev_rotation = None;
+        if reload || saved_overwrite {
+            self.reload_current_after_edit(ctx);
+        }
+    }
+
+    /// 复制当前图片所需的快照。普通查看模式只记录路径和显示旋转，
+    /// 由后台线程重新解码；编辑模式把会话内容整体交给后台线程。
+    pub(crate) fn copy_snapshot(&self) -> Option<crate::clipboard::ImageSource> {
+        if let Some(session) = &self.edit {
+            return Some(crate::clipboard::ImageSource::Edited {
+                source: session.source.clone(),
+                ops: session.active_ops_owned(),
+                view: session.current_view(),
+            });
+        }
+        let path = self.image_paths.get(self.current_index)?.clone();
+        Some(crate::clipboard::ImageSource::File {
+            path,
+            quarter_turns: self.rotation.quarter_turns(),
+        })
+    }
+
+    fn reload_current_after_edit(&mut self, ctx: &egui::Context) {
+        self.decode_cache.clear();
+        self.animation = None;
+        let mut cache = cache::SlidingWindowCache::new(ctx, self.cache_count, self.decode_threads);
+        let record = cache.initialize(self.current_index, &self.image_paths);
+        self.show_sync_result(cache.loaded_for(self.current_index), record, ctx);
+        self.cache = Some(cache);
+        self.thumbnail_cache = Some(cache::ThumbnailCache::new(ctx, self.preview_budget_mb));
+        self.slider_loader = Some(cache::SliderLoader::new(ctx));
+    }
+
     /// Show the pane content. Returns true if zoom/pan was changed by user interaction.
     pub(crate) fn show_content(&mut self, ui: &mut egui::Ui) -> bool {
+        if self.edit.is_some() {
+            let mut zoom = self.zoom;
+            let mut pan = self.pan;
+            let changed = self
+                .edit
+                .as_mut()
+                .expect("checked above")
+                .show(ui, &mut zoom, &mut pan);
+            self.zoom = zoom;
+            self.pan = pan;
+            return changed;
+        }
         let tex = self.current_texture.clone();
         if let Some(tex) = tex {
             return self.show_image(ui, &tex);
@@ -593,9 +757,16 @@ impl Pane {
                 });
             }
         } else {
-            let no_preview = self.current_record.as_ref().is_some_and(|record| record.no_embedded_preview);
+            let no_preview = self
+                .current_record
+                .as_ref()
+                .is_some_and(|record| record.no_embedded_preview);
             ui.centered_and_justified(|ui| {
-                ui.label(if no_preview { "No embedded preview in this RAW file" } else { "Failed to load image" });
+                ui.label(if no_preview {
+                    "No embedded preview in this RAW file"
+                } else {
+                    "Failed to load image"
+                });
             });
         }
         false

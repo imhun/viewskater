@@ -39,6 +39,18 @@ pub fn may_have_animation(path: &Path) -> bool {
     has_extension(path, ANIMATION_CAPABLE_EXTENSIONS)
 }
 
+/// 文件是否真的包含多帧（动图）。PNG/WebP 等扩展名既可能是静图也可能是动图，
+/// 这里读取前两帧来判断，避免把静图误判成动图。
+pub fn is_animated(path: &Path) -> bool {
+    if !may_have_animation(path) {
+        return false;
+    }
+    match open_animation_frames(path) {
+        Ok(Some((mut frames, _))) => frames.nth(1).is_some(),
+        _ => false,
+    }
+}
+
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -638,6 +650,62 @@ mod tests {
             at += 12 + len;
         }
         out
+    }
+
+    /// A 3x2 file with orientation 6 reports a quarter turn and converts
+    /// to 2x3, as a JPEG, as a PNG with the eXIf chunk before the pixel
+    /// data and as a PNG with the chunk after it.
+    #[test]
+    fn still_png_is_not_animated() {
+        use image::codecs::png::PngEncoder;
+        use image::{ExtendedColorType, ImageEncoder};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.png");
+        PngEncoder::new(File::create(&path).unwrap())
+            .write_image(&[0u8; 2 * 2 * 4], 2, 2, ExtendedColorType::Rgba8)
+            .unwrap();
+
+        assert!(may_have_animation(&path));
+        assert!(!is_animated(&path));
+    }
+
+    /// A GIF is animated only when it actually has more than one frame.
+    #[test]
+    fn gif_frames_decide_whether_it_is_animated() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame, Rgba, RgbaImage};
+
+        let frame = |color: Rgba<u8>| {
+            Frame::from_parts(
+                RgbaImage::from_pixel(2, 2, color),
+                0,
+                0,
+                Delay::from_numer_denom_ms(100, 1),
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+
+        let single = dir.path().join("single.gif");
+        {
+            let mut encoder = GifEncoder::new(File::create(&single).unwrap());
+            encoder
+                .encode_frames([frame(Rgba([255, 0, 0, 255]))])
+                .unwrap();
+        }
+        assert!(!is_animated(&single));
+
+        let animated = dir.path().join("animated.gif");
+        {
+            let mut encoder = GifEncoder::new(File::create(&animated).unwrap());
+            encoder
+                .encode_frames([
+                    frame(Rgba([255, 0, 0, 255])),
+                    frame(Rgba([0, 255, 0, 255])),
+                ])
+                .unwrap();
+        }
+        assert!(is_animated(&animated));
     }
 
     /// A 3x2 file with orientation 6 reports a quarter turn and converts

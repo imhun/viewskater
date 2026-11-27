@@ -1,13 +1,19 @@
 use eframe::egui;
 
 use crate::app::DualPaneMode;
+use crate::editor::{self, ShapeKind, SizeValue, TextFont, Tool};
 use crate::pane::Pane;
 use crate::settings::{AppSettings, ImageSortKey, ImageSortOrder, SortDirection};
 use crate::theme::UiTheme;
 
 /// Toggle switch widget (iOS/Steam style).
 /// Returns true if the value changed.
-pub(crate) fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, label: &str, theme: &UiTheme) -> bool {
+pub(crate) fn toggle_switch(
+    ui: &mut egui::Ui,
+    on: &mut bool,
+    label: &str,
+    theme: &UiTheme,
+) -> bool {
     let desired_size = egui::vec2(32.0, 16.0);
     let (rect, response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
     if response.clicked() {
@@ -16,11 +22,7 @@ pub(crate) fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, label: &str, theme
 
     let how_on = ui.ctx().animate_bool_with_time(response.id, *on, 0.15);
     let radius = rect.height() / 2.0;
-    let bg = if *on {
-        theme.accent
-    } else {
-        theme.toggle_off
-    };
+    let bg = if *on { theme.accent } else { theme.toggle_off };
     let knob_color = theme.toggle_knob;
 
     ui.painter().rect_filled(rect, radius, bg);
@@ -50,10 +52,7 @@ fn setup_menu_hover(ui: &mut egui::Ui) -> (f32, f32) {
     let margin = style.spacing.menu_margin;
     let ml = margin.left as f32;
     let mr = margin.right as f32;
-    (
-        ui.cursor().min.x - ml,
-        ui.available_width() + ml + mr,
-    )
+    (ui.cursor().min.x - ml, ui.available_width() + ml + mr)
 }
 
 /// Full-width menu row with hover background highlight.
@@ -204,6 +203,42 @@ pub(crate) fn show_menu_bar(
                     });
                     ui.separator();
                     hover_row(ui, theme, ml, mw, |ui| {
+                        ui.menu_button("Copy", |ui| {
+                            let (cl, cw) = setup_menu_hover(ui);
+                            hover_row(ui, theme, cl, cw, |ui| {
+                                if ui
+                                    .add_enabled(
+                                        has_images,
+                                        egui::Button::new("Copy Image  Ctrl+C"),
+                                    )
+                                    .clicked()
+                                {
+                                    action = MenuAction::CopyImage;
+                                    ui.close_menu();
+                                }
+                            });
+                            hover_row(ui, theme, cl, cw, |ui| {
+                                if ui
+                                    .add_enabled(has_images, egui::Button::new("Copy File Path"))
+                                    .clicked()
+                                {
+                                    action = MenuAction::CopyFilePath;
+                                    ui.close_menu();
+                                }
+                            });
+                            hover_row(ui, theme, cl, cw, |ui| {
+                                if ui
+                                    .add_enabled(has_images, egui::Button::new("Copy File Name"))
+                                    .clicked()
+                                {
+                                    action = MenuAction::CopyFileName;
+                                    ui.close_menu();
+                                }
+                            });
+                        });
+                    });
+                    ui.separator();
+                    hover_row(ui, theme, ml, mw, |ui| {
                         if ui.button("Preferences").clicked() {
                             action = MenuAction::ShowSettings;
                             ui.close_menu();
@@ -214,132 +249,137 @@ pub(crate) fn show_menu_bar(
 
             if show_view {
                 ui.menu_button("View", |ui| {
-                let (ml, mw) = setup_menu_hover(ui);
-                let pane_count = panes.len();
-                let is_single = pane_count == 1;
-                let is_synced = pane_count >= 2 && dual_pane_mode == DualPaneMode::Synced;
-                let is_independent =
-                    pane_count >= 2 && dual_pane_mode == DualPaneMode::Independent;
-                hover_row(ui, theme, ml, mw, |ui| {
-                    if ui.radio(is_single, "Single Pane  Ctrl+1").clicked() {
-                        if !is_single {
-                            action = MenuAction::SetSinglePane;
+                    let (ml, mw) = setup_menu_hover(ui);
+                    let pane_count = panes.len();
+                    let is_single = pane_count == 1;
+                    let is_synced = pane_count >= 2 && dual_pane_mode == DualPaneMode::Synced;
+                    let is_independent =
+                        pane_count >= 2 && dual_pane_mode == DualPaneMode::Independent;
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        if ui.radio(is_single, "Single Pane  Ctrl+1").clicked() {
+                            if !is_single {
+                                action = MenuAction::SetSinglePane;
+                            }
+                            ui.close_menu();
                         }
-                        ui.close_menu();
-                    }
-                });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    if ui.radio(is_synced, "Dual Pane (Synced)  Ctrl+2").clicked() {
-                        if !is_synced {
-                            action = MenuAction::SetDualPane;
+                    });
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        if ui.radio(is_synced, "Dual Pane (Synced)  Ctrl+2").clicked() {
+                            if !is_synced {
+                                action = MenuAction::SetDualPane;
+                            }
+                            ui.close_menu();
                         }
-                        ui.close_menu();
-                    }
-                });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    if ui
-                        .radio(is_independent, "Dual Pane (Independent)  Ctrl+3")
-                        .clicked()
-                    {
-                        if !is_independent {
-                            action = MenuAction::SetDualPaneIndependent;
+                    });
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        if ui
+                            .radio(is_independent, "Dual Pane (Independent)  Ctrl+3")
+                            .clicked()
+                        {
+                            if !is_independent {
+                                action = MenuAction::SetDualPaneIndependent;
+                            }
+                            ui.close_menu();
                         }
-                        ui.close_menu();
-                    }
-                });
-                ui.separator();
-                hover_row(ui, theme, ml, mw, |ui| {
-                    ui.menu_button("Sort By", |ui| {
-                        let (sl, sw) = setup_menu_hover(ui);
-                        ui.style_mut().visuals.widgets.active.bg_fill = egui::Color32::TRANSPARENT;
-                        for sort_key in ImageSortKey::ALL {
-                            hover_row(ui, theme, sl, sw, |ui| {
-                                ui.radio_value(&mut current_sort.key, sort_key, sort_key.label());
-                            });
-                        }
-                        ui.separator();
-                        for direction in SortDirection::ALL {
-                            hover_row(ui, theme, sl, sw, |ui| {
-                                ui.radio_value(
-                                    &mut current_sort.direction,
-                                    direction,
-                                    direction.label(),
-                                );
-                            });
-                        }
-                        if *current_sort != settings.image_discovery_options.sort_order {
+                    });
+                    ui.separator();
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        ui.menu_button("Sort By", |ui| {
+                            let (sl, sw) = setup_menu_hover(ui);
+                            ui.style_mut().visuals.widgets.active.bg_fill =
+                                egui::Color32::TRANSPARENT;
+                            for sort_key in ImageSortKey::ALL {
+                                hover_row(ui, theme, sl, sw, |ui| {
+                                    ui.radio_value(
+                                        &mut current_sort.key,
+                                        sort_key,
+                                        sort_key.label(),
+                                    );
+                                });
+                            }
                             ui.separator();
-                            hover_row(ui, theme, sl, sw, |ui| {
-                                if ui.button("Reset to Default").clicked() {
-                                    *current_sort = settings.image_discovery_options.sort_order;
-                                }
-                            });
+                            for direction in SortDirection::ALL {
+                                hover_row(ui, theme, sl, sw, |ui| {
+                                    ui.radio_value(
+                                        &mut current_sort.direction,
+                                        direction,
+                                        direction.label(),
+                                    );
+                                });
+                            }
+                            if *current_sort != settings.image_discovery_options.sort_order {
+                                ui.separator();
+                                hover_row(ui, theme, sl, sw, |ui| {
+                                    if ui.button("Reset to Default").clicked() {
+                                        *current_sort = settings.image_discovery_options.sort_order;
+                                    }
+                                });
+                            }
+                        });
+                    });
+                    ui.separator();
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        if ui.button("Rotate Left  Shift+R").clicked() {
+                            action = MenuAction::RotateLeft;
+                            ui.close_menu();
                         }
                     });
-                });
-                ui.separator();
-                hover_row(ui, theme, ml, mw, |ui| {
-                    if ui.button("Rotate Left  Shift+R").clicked() {
-                        action = MenuAction::RotateLeft;
-                        ui.close_menu();
-                    }
-                });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    if ui.button("Rotate Right  R").clicked() {
-                        action = MenuAction::RotateRight;
-                        ui.close_menu();
-                    }
-                });
-                ui.separator();
-                hover_row(ui, theme, ml, mw, |ui| {
-                    if ui.button("Reset Zoom/Pan").clicked() {
-                        action = MenuAction::ResetZoom;
-                        ui.close_menu();
-                    }
-                });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    let label = if is_fullscreen {
-                        "Exit Fullscreen  F11"
-                    } else {
-                        "Fullscreen  F11"
-                    };
-                    if ui.button(label).clicked() {
-                        action = MenuAction::ToggleFullscreen;
-                        ui.close_menu();
-                    }
-                });
-                ui.separator();
-                hover_row(ui, theme, ml, mw, |ui| {
-                    ui.horizontal(|ui| {
-                        toggle_switch(ui, &mut settings.show_footer, "Footer  Tab", theme);
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        if ui.button("Rotate Right  R").clicked() {
+                            action = MenuAction::RotateRight;
+                            ui.close_menu();
+                        }
+                    });
+                    ui.separator();
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        if ui.button("Reset Zoom/Pan").clicked() {
+                            action = MenuAction::ResetZoom;
+                            ui.close_menu();
+                        }
+                    });
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        let label = if is_fullscreen {
+                            "Exit Fullscreen  F11"
+                        } else {
+                            "Fullscreen  F11"
+                        };
+                        if ui.button(label).clicked() {
+                            action = MenuAction::ToggleFullscreen;
+                            ui.close_menu();
+                        }
+                    });
+                    ui.separator();
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        ui.horizontal(|ui| {
+                            toggle_switch(ui, &mut settings.show_footer, "Footer  Tab", theme);
+                        });
+                    });
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        ui.horizontal(|ui| {
+                            toggle_switch(
+                                ui,
+                                &mut settings.show_metadata_panel,
+                                "Metadata Panel  I",
+                                theme,
+                            );
+                        });
+                    });
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        ui.horizontal(|ui| {
+                            toggle_switch(ui, &mut settings.show_fps, "FPS Overlay", theme);
+                        });
+                    });
+                    hover_row(ui, theme, ml, mw, |ui| {
+                        ui.horizontal(|ui| {
+                            toggle_switch(
+                                ui,
+                                &mut settings.show_cache_overlay,
+                                "Cache Overlay",
+                                theme,
+                            );
+                        });
                     });
                 });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    ui.horizontal(|ui| {
-                        toggle_switch(
-                            ui,
-                            &mut settings.show_metadata_panel,
-                            "Metadata Panel  I",
-                            theme,
-                        );
-                    });
-                });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    ui.horizontal(|ui| {
-                        toggle_switch(ui, &mut settings.show_fps, "FPS Overlay", theme);
-                    });
-                });
-                hover_row(ui, theme, ml, mw, |ui| {
-                    ui.horizontal(|ui| {
-                        toggle_switch(
-                            ui,
-                            &mut settings.show_cache_overlay,
-                            "Cache Overlay",
-                            theme,
-                        );
-                    });
-                });
-            });
             }
 
             if show_help {
@@ -373,9 +413,8 @@ pub(crate) fn show_menu_bar(
                     let remaining = ui.available_width();
                     let font = egui::FontId::monospace(12.0);
                     let fps_color = egui::Color32::from_gray(220);
-                    let fps_w = ui.fonts(|f| {
-                        f.layout_no_wrap(fps.into(), font, fps_color).size().x
-                    });
+                    let fps_w =
+                        ui.fonts(|f| f.layout_no_wrap(fps.into(), font, fps_color).size().x);
                     if remaining >= fps_w + 8.0 {
                         ui.label(
                             egui::RichText::new(fps)
@@ -387,7 +426,8 @@ pub(crate) fn show_menu_bar(
                 });
             }
             bar_id
-        }).inner;
+        })
+        .inner;
         menu_is_open = egui::menu::BarState::load(ctx, bar_id).is_some();
     });
 
@@ -399,13 +439,22 @@ pub(crate) fn show_menu_bar(
 pub(crate) enum FooterAction {
     RotateLeft(usize),
     RotateRight(usize),
+    CopyImage(usize),
+    CopyFilePath(usize),
+    CopyFileName(usize),
     Trash(usize),
+    BeginEdit(usize),
+    EndEdit(usize),
+    SelectTool(usize, Tool),
+    Undo(usize),
+    Redo(usize),
+    Save(usize),
 }
 
 /// Paint the footer. Returns the action clicked this frame, if any.
 pub(crate) fn show_footer(
     ctx: &egui::Context,
-    panes: &[Pane],
+    panes: &mut [Pane],
     divider_fraction: f32,
     show_buttons: bool,
     theme: &UiTheme,
@@ -429,11 +478,13 @@ pub(crate) fn show_footer(
                 egui::vec2(right_w - pad, available.height()),
             );
 
+            let (left, right) = panes.split_at_mut(1);
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left_rect), |ui| {
-                action = paint_pane_footer(ui, &panes[0], 0, show_buttons, theme);
+                action = paint_pane_footer(ui, &mut left[0], 0, show_buttons, theme);
             });
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right_rect), |ui| {
-                if let Some(clicked) = paint_pane_footer(ui, &panes[1], 1, show_buttons, theme) {
+                if let Some(clicked) = paint_pane_footer(ui, &mut right[0], 1, show_buttons, theme)
+                {
                     action = Some(clicked);
                 }
             });
@@ -447,7 +498,7 @@ pub(crate) fn show_footer(
             );
         } else {
             ui.horizontal(|ui| {
-                if let Some(pane) = panes.first() {
+                if let Some(pane) = panes.first_mut() {
                     action = paint_pane_footer(ui, pane, 0, show_buttons, theme);
                 }
             });
@@ -460,10 +511,19 @@ pub(crate) fn show_footer(
 /// including the gaps before the counter and between buttons.
 const FOOTER_BUTTONS_W: f32 = 88.0;
 
+/// Width of the Edit button added to the normal footer.
+const EDIT_BUTTON_W: f32 = 24.0;
+
+/// Width of the Copy button added to the normal footer.
+const COPY_BUTTON_W: f32 = 24.0;
+
+/// Width reserved for the editing toolbar (six tools, undo/redo, save, done).
+const EDIT_CLUSTER_W: f32 = 268.0;
+
 /// Paint one pane's footer. Returns the action clicked in this pane, if any.
 fn paint_pane_footer(
     ui: &mut egui::Ui,
-    pane: &Pane,
+    pane: &mut Pane,
     pane_idx: usize,
     show_buttons: bool,
     theme: &UiTheme,
@@ -477,38 +537,40 @@ fn paint_pane_footer(
         let font = egui::FontId::monospace(13.0);
         let bright = egui::Color32::from_gray(200);
         let dim = egui::Color32::from_gray(160);
-        let sep_w = 20.0; // approximate separator + spacing width
+        let sep_w = 20.0;
 
-        // Prepare text elements
         let index_text = format!("{} / {}", pane.current_index + 1, pane.image_paths.len());
         let filename = path.as_os_str().to_string_lossy();
-        // Only show file names relative to panes' top level dir
         let filename = match &pane.dir_path {
-            Some(dirpath) => {
-                match dirpath.to_str() {
-                    Some(dirpath) => {
-                        filename
-                            .strip_prefix(dirpath).unwrap_or(&filename)
-                            // Also remove potentially left-over leading /
-                            .trim_start_matches('/')
-                            .to_string()
-                    }
-                    None => filename.to_string()
-                }
-            }
+            Some(dirpath) => match dirpath.to_str() {
+                Some(dirpath) => filename
+                    .strip_prefix(dirpath)
+                    .unwrap_or(&filename)
+                    .trim_start_matches('/')
+                    .to_string(),
+                None => filename.to_string(),
+            },
             None => filename.to_string(),
         };
-        let resolution = pane
-            .current_texture
-            .as_ref()
-            .map(|tex| format!("{}x{}", tex.size()[0], tex.size()[1]));
+        let editing = pane.is_editing();
+        let resolution = if let Some(session) = pane.edit_session() {
+            let size = session.current_view().size();
+            Some(format!(
+                "{}x{}",
+                size.x.round() as u32,
+                size.y.round() as u32
+            ))
+        } else {
+            pane.current_texture
+                .as_ref()
+                .map(|tex| format!("{}x{}", tex.size()[0], tex.size()[1]))
+        };
         let file_size = pane
             .current_record
             .as_ref()
             .and_then(|record| record.file_size)
             .map(format_file_size);
 
-        // Measure all widths upfront to decide what fits
         let total = ui.available_width();
         let margin = 16.0;
         let measure = |ui: &egui::Ui, text: &str| -> f32 {
@@ -521,16 +583,25 @@ fn paint_pane_footer(
         let filename_w = measure(ui, &filename);
         let res_w = resolution.as_ref().map_or(0.0, |r| measure(ui, r) + sep_w);
         let size_w = file_size.as_ref().map_or(0.0, |s| measure(ui, s) + sep_w);
-        let button_w = if show_buttons { FOOTER_BUTTONS_W } else { 0.0 };
+        let nav_buttons_w = if show_buttons { FOOTER_BUTTONS_W } else { 0.0 };
+        let button_w = if editing {
+            EDIT_CLUSTER_W
+        } else {
+            nav_buttons_w + EDIT_BUTTON_W + COPY_BUTTON_W
+        };
 
         let remaining = total - index_w - button_w - margin;
         let show_filename = remaining >= filename_w;
         let show_res = show_filename && remaining >= filename_w + res_w;
         let show_size = show_res && remaining >= filename_w + res_w + size_w;
 
-        // Render visible elements (priority: index > filename > resolution > file size)
         if show_filename {
-            ui.label(egui::RichText::new(&filename).monospace().color(bright).size(13.0));
+            ui.label(
+                egui::RichText::new(&filename)
+                    .monospace()
+                    .color(bright)
+                    .size(13.0),
+            );
         }
         if show_res {
             ui.separator();
@@ -551,64 +622,461 @@ fn paint_pane_footer(
             );
         }
 
-        // Right end: the counter stays in the corner, then the trash and
-        // rotate buttons sit to its left (the iced footer put the copy
-        // buttons there too). The counter is shortened before the buttons
-        // are dropped.
         if !pane.image_paths.is_empty() {
             let used = ui.min_rect().width();
             let space = total - used - margin;
 
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
+            if editing {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if space >= short_index_w + button_w {
+                        ui.label(
+                            egui::RichText::new(&short_index)
+                                .monospace()
+                                .color(bright)
+                                .size(13.0),
+                        );
+                        ui.add_space(4.0);
+                    }
+                    if let Some(clicked) = paint_edit_toolbar(ui, pane, pane_idx, theme) {
+                        action = Some(clicked);
+                    }
+                });
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let counter_w = if space >= index_w + button_w {
                         ui.label(
-                            egui::RichText::new(&index_text).monospace().color(bright).size(13.0),
+                            egui::RichText::new(&index_text)
+                                .monospace()
+                                .color(bright)
+                                .size(13.0),
                         );
                         index_w
                     } else if space >= short_index_w + button_w {
                         ui.label(
-                            egui::RichText::new(&short_index).monospace().color(bright).size(13.0),
+                            egui::RichText::new(&short_index)
+                                .monospace()
+                                .color(bright)
+                                .size(13.0),
                         );
                         short_index_w
                     } else if space >= index_w {
                         ui.label(
-                            egui::RichText::new(&index_text).monospace().color(bright).size(13.0),
+                            egui::RichText::new(&index_text)
+                                .monospace()
+                                .color(bright)
+                                .size(13.0),
                         );
                         return;
                     } else if space >= short_index_w {
                         ui.label(
-                            egui::RichText::new(&short_index).monospace().color(bright).size(13.0),
+                            egui::RichText::new(&short_index)
+                                .monospace()
+                                .color(bright)
+                                .size(13.0),
                         );
                         return;
                     } else {
                         return;
                     };
-                    if show_buttons && space - counter_w >= FOOTER_BUTTONS_W {
+                    if button_w > 0.0 && space - counter_w >= button_w {
                         ui.add_space(4.0);
-                        if trash_button(ui, theme).clicked() {
-                            action = Some(FooterAction::Trash(pane_idx));
+                        if show_buttons {
+                            if trash_button(ui, theme).clicked() {
+                                action = Some(FooterAction::Trash(pane_idx));
+                            }
+                            if rotate_button(ui, theme, true).clicked() {
+                                action = Some(FooterAction::RotateRight(pane_idx));
+                            }
+                            if rotate_button(ui, theme, false).clicked() {
+                                action = Some(FooterAction::RotateLeft(pane_idx));
+                            }
                         }
-                        if rotate_button(ui, theme, true).clicked() {
-                            action = Some(FooterAction::RotateRight(pane_idx));
+                        if edit_button(ui, theme).clicked() {
+                            action = Some(FooterAction::BeginEdit(pane_idx));
                         }
-                        if rotate_button(ui, theme, false).clicked() {
-                            action = Some(FooterAction::RotateLeft(pane_idx));
+                        if let Some(clicked) = copy_button(ui, pane_idx, theme) {
+                            action = Some(clicked);
                         }
                     }
-                },
-            );
+                });
+            }
         }
     });
     action
+}
+
+fn paint_edit_toolbar(
+    ui: &mut egui::Ui,
+    pane: &mut Pane,
+    pane_idx: usize,
+    theme: &UiTheme,
+) -> Option<FooterAction> {
+    let mut action = None;
+    let (can_undo, can_redo, dirty, options_open, selection_anchor) = {
+        let Some(session) = pane.edit_session() else {
+            return None;
+        };
+        (
+            session.can_undo(),
+            session.can_redo(),
+            session.is_dirty(),
+            session.options_open,
+            session.options_anchor_screen,
+        )
+    };
+
+    ui.spacing_mut().item_spacing.x = 2.0;
+
+    if footer_icon_button_ex(
+        ui,
+        theme,
+        "✔",
+        egui::FontId::proportional(15.0),
+        egui::vec2(20.0, 18.0),
+        0.0,
+        "Finish editing",
+        false,
+        true,
+    )
+    .clicked()
+    {
+        action = Some(FooterAction::EndEdit(pane_idx));
+    }
+    if footer_icon_button_ex(
+        ui,
+        theme,
+        "💾",
+        egui::FontId::proportional(14.0),
+        egui::vec2(20.0, 18.0),
+        0.0,
+        if dirty {
+            "Save (Ctrl/Cmd+S) — unsaved changes"
+        } else {
+            "Save (Ctrl/Cmd+S)"
+        },
+        dirty,
+        true,
+    )
+    .clicked()
+    {
+        action = Some(FooterAction::Save(pane_idx));
+    }
+    if footer_icon_button_ex(
+        ui,
+        theme,
+        "⟳",
+        egui::FontId::proportional(15.0),
+        egui::vec2(20.0, 18.0),
+        0.0,
+        "Redo (Ctrl/Cmd+Shift+Z)",
+        false,
+        can_redo,
+    )
+    .clicked()
+        && can_redo
+    {
+        action = Some(FooterAction::Redo(pane_idx));
+    }
+    if footer_icon_button_ex(
+        ui,
+        theme,
+        "⟲",
+        egui::FontId::proportional(15.0),
+        egui::vec2(20.0, 18.0),
+        0.0,
+        "Undo (Ctrl/Cmd+Z)",
+        false,
+        can_undo,
+    )
+    .clicked()
+        && can_undo
+    {
+        action = Some(FooterAction::Undo(pane_idx));
+    }
+    let mut tool_anchor = None;
+    for tool in Tool::ALL.iter().rev() {
+        let selected = {
+            pane.edit_session()
+                .is_some_and(|session| session.tool == *tool)
+        };
+        let tooltip = match (tool.has_options(), selected && options_open) {
+            (false, _) => tool.label().to_string(),
+            (true, true) => format!("{} (click again to hide options)", tool.label()),
+            (true, false) => format!("{} (click to configure)", tool.label()),
+        };
+        let response = if *tool == Tool::Mosaic {
+            // 马赛克用灰白棋盘格表达“像素块”，比单色字符更直观。
+            let response = footer_icon_button_ex(
+                ui,
+                theme,
+                "",
+                egui::FontId::proportional(15.0),
+                egui::vec2(20.0, 18.0),
+                0.0,
+                &tooltip,
+                selected,
+                true,
+            );
+            paint_mosaic_icon(ui, response.rect, response.hovered() || selected);
+            response
+        } else {
+            footer_icon_button_ex(
+                ui,
+                theme,
+                tool.glyph(),
+                egui::FontId::proportional(15.0),
+                egui::vec2(20.0, 18.0),
+                0.0,
+                &tooltip,
+                selected,
+                true,
+            )
+        };
+        if selected {
+            tool_anchor = Some(response.rect);
+        }
+        if response.clicked() {
+            action = Some(FooterAction::SelectTool(pane_idx, *tool));
+        }
+    }
+
+    if options_open {
+        // 选中已有标记时，配置浮框锚定在标记上方；否则锚定在工具按钮上方。
+        let anchor = selection_anchor.or(tool_anchor);
+        if let (Some(session), Some(anchor)) = (pane.edit_session_mut(), anchor) {
+            draw_edit_options(ui.ctx(), pane_idx, session, theme, anchor);
+        }
+    }
+
+    action
+}
+
+fn draw_edit_options(
+    ctx: &egui::Context,
+    pane_idx: usize,
+    session: &mut editor::EditSession,
+    theme: &UiTheme,
+    anchor: egui::Rect,
+) {
+    let before = session.options.clone();
+    let selected = session.selected_tool();
+    let tool = selected.unwrap_or(session.tool);
+    let source_size = session.source_size;
+    if tool == Tool::None || tool == Tool::Crop {
+        return;
+    }
+
+    egui::Area::new(egui::Id::new(("edit_options", pane_idx)))
+        .fixed_pos(egui::pos2(anchor.center().x, anchor.top() - 6.0))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .constrain(true)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::default()
+                .fill(theme.card_bg)
+                .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
+                .corner_radius(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_width(230.0);
+                    ui.horizontal(|ui| {
+                        ui.strong(tool.label());
+                        if selected.is_some() {
+                            ui.weak("· selected");
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("✖").clicked() {
+                                session.options_open = false;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    match tool {
+                        Tool::Arrow => {
+                            size_row(
+                                ui,
+                                "Size",
+                                &mut session.options.arrow_size,
+                                editor::STROKE_SCALE_RANGE,
+                                editor::STROKE_BASE,
+                                source_size,
+                            );
+                            color_row(ui, "Color", &mut session.options.arrow_color);
+                        }
+                        Tool::Mosaic => {
+                            size_row(
+                                ui,
+                                "Size",
+                                &mut session.options.mosaic_size,
+                                editor::MOSAIC_SCALE_RANGE,
+                                editor::MOSAIC_BASE,
+                                source_size,
+                            );
+                            blur_row(ui, &mut session.options.mosaic_blur);
+                        }
+                        Tool::Text => {
+                            text_size_row(ui, &mut session.options.text_size, source_size);
+                            font_row(ui, &mut session.options.text_font, theme);
+                            color_row(ui, "Color", &mut session.options.text_color);
+                        }
+                        Tool::Shape => {
+                            ui.horizontal(|ui| {
+                                ui.label("Shape");
+                                for kind in ShapeKind::ALL {
+                                    if ui
+                                        .selectable_label(
+                                            session.options.shape_kind == kind,
+                                            kind.label(),
+                                        )
+                                        .clicked()
+                                    {
+                                        session.options.shape_kind = kind;
+                                    }
+                                }
+                            });
+                            size_row(
+                                ui,
+                                "Width",
+                                &mut session.options.shape_width,
+                                editor::SHAPE_SCALE_RANGE,
+                                editor::SHAPE_BASE,
+                                source_size,
+                            );
+                            ui.checkbox(&mut session.options.shape_filled, "Filled");
+                            color_row(ui, "Color", &mut session.options.shape_color);
+                        }
+                        Tool::Pen => {
+                            size_row(
+                                ui,
+                                "Size",
+                                &mut session.options.pen_size,
+                                editor::STROKE_SCALE_RANGE,
+                                editor::STROKE_BASE,
+                                source_size,
+                            );
+                            color_row(ui, "Color", &mut session.options.pen_color);
+                        }
+                        Tool::None | Tool::Crop => {}
+                    }
+                });
+        });
+
+    if session.options != before {
+        session.apply_options_to_selected();
+    }
+    // 松开鼠标即结束一次连续修改，下一次调整会生成新的撤销记录。
+    if ctx.input(|i| i.pointer.any_released()) {
+        session.end_coalesce();
+    }
+}
+
+fn size_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut SizeValue,
+    range: (f32, f32),
+    base: f32,
+    source_size: egui::Vec2,
+) {
+    let mut multiplier = value.0.clamp(range.0, range.1);
+    let changed = ui
+        .horizontal(|ui| {
+            ui.label(label);
+            let response = ui.add(
+                egui::Slider::new(&mut multiplier, range.0..=range.1)
+                    .show_value(false)
+                    .trailing_fill(true),
+            );
+            let px = (source_size.x.min(source_size.y).max(1.0) * base * multiplier)
+                .round()
+                .max(1.0);
+            ui.monospace(format!("{px} px"));
+            response.changed()
+        })
+        .inner;
+    if changed && *value != SizeValue::new(multiplier) {
+        *value = SizeValue::new(multiplier);
+    }
+}
+
+fn text_size_row(ui: &mut egui::Ui, value: &mut f32, source_size: egui::Vec2) {
+    let min = 8.0_f32;
+    let max = (source_size.x.min(source_size.y) * 0.5)
+        .clamp(48.0, 600.0)
+        .max(*value);
+    let mut size = (*value).clamp(min, max);
+    let changed = ui
+        .horizontal(|ui| {
+            ui.label("Size");
+            ui.add(
+                egui::Slider::new(&mut size, min..=max)
+                    .suffix(" px")
+                    .trailing_fill(true),
+            )
+            .changed()
+        })
+        .inner;
+    if changed {
+        *value = size;
+    }
+}
+
+fn blur_row(ui: &mut egui::Ui, value: &mut f32) {
+    let mut blur = value.clamp(0.0, 1.0);
+    let changed = ui
+        .horizontal(|ui| {
+            ui.label("Blur");
+            let response = ui.add(
+                egui::Slider::new(&mut blur, 0.0..=1.0)
+                    .show_value(false)
+                    .trailing_fill(true),
+            );
+            ui.monospace(format!("{}%", (blur * 100.0).round() as i32));
+            response.changed()
+        })
+        .inner;
+    if changed {
+        *value = blur;
+    }
+}
+
+fn font_row(ui: &mut egui::Ui, value: &mut TextFont, theme: &UiTheme) {
+    ui.horizontal(|ui| {
+        ui.label("Font");
+        for font in TextFont::ALL {
+            let selected = *value == font;
+            let response = ui.selectable_label(selected, font.label());
+            if response.clicked() {
+                *value = font;
+            }
+            if selected {
+                ui.painter().rect_stroke(
+                    response.rect,
+                    4.0,
+                    egui::Stroke::new(1.0_f32, theme.accent),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+    });
+}
+
+fn color_row(ui: &mut egui::Ui, label: &str, color: &mut [u8; 4]) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.color_edit_button_srgba_unmultiplied(color);
+    });
 }
 
 /// The footer's Move to Trash button: a wastebasket glyph from egui's
 /// bundled emoji font, dim at rest and accent on hover like every other
 /// control.
 pub(crate) fn trash_button(ui: &mut egui::Ui, theme: &UiTheme) -> egui::Response {
-    let shortcut = if cfg!(target_os = "macos") { "Del / Cmd+Backspace" } else { "Del" };
+    let shortcut = if cfg!(target_os = "macos") {
+        "Del / Cmd+Backspace"
+    } else {
+        "Del"
+    };
     footer_icon_button(
         ui,
         theme,
@@ -643,6 +1111,105 @@ fn rotate_button(ui: &mut egui::Ui, theme: &UiTheme, clockwise: bool) -> egui::R
     )
 }
 
+fn edit_button(ui: &mut egui::Ui, theme: &UiTheme) -> egui::Response {
+    footer_icon_button_ex(
+        ui,
+        theme,
+        "✏",
+        egui::FontId::proportional(15.0),
+        egui::vec2(20.0, 18.0),
+        0.0,
+        "Edit image",
+        false,
+        true,
+    )
+}
+
+/// 复制图片按钮：左键直接复制图片，右键在按钮上方展开复制菜单。
+fn copy_button(ui: &mut egui::Ui, pane_idx: usize, theme: &UiTheme) -> Option<FooterAction> {
+    let popup_id = egui::Id::new(("copy_menu", pane_idx));
+    let response = footer_icon_button_ex(
+        ui,
+        theme,
+        "📋",
+        egui::FontId::proportional(14.0),
+        egui::vec2(20.0, 18.0),
+        0.0,
+        "Copy image (Ctrl/Cmd+C) · right-click for more",
+        false,
+        true,
+    );
+
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.close_popup());
+        return Some(FooterAction::CopyImage(pane_idx));
+    }
+    if response.secondary_clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+    }
+
+    egui::popup::popup_above_or_below_widget(
+        ui,
+        popup_id,
+        &response,
+        egui::AboveOrBelow::Above,
+        egui::popup::PopupCloseBehavior::CloseOnClick,
+        |ui| {
+            ui.set_min_width(150.0);
+            let (ml, mw) = setup_menu_hover(ui);
+            let mut action = None;
+            hover_row(ui, theme, ml, mw, |ui| {
+                if ui.button("Copy Image  Ctrl+C").clicked() {
+                    action = Some(FooterAction::CopyImage(pane_idx));
+                }
+            });
+            hover_row(ui, theme, ml, mw, |ui| {
+                if ui.button("Copy File Path").clicked() {
+                    action = Some(FooterAction::CopyFilePath(pane_idx));
+                }
+            });
+            hover_row(ui, theme, ml, mw, |ui| {
+                if ui.button("Copy File Name").clicked() {
+                    action = Some(FooterAction::CopyFileName(pane_idx));
+                }
+            });
+            if action.is_some() {
+                ui.memory_mut(|memory| memory.close_popup());
+            }
+            action
+        },
+    )
+    .flatten()
+}
+
+/// 在工具按钮中央绘制 4×4 灰白棋盘格。
+fn paint_mosaic_icon(ui: &egui::Ui, rect: egui::Rect, highlighted: bool) {
+    const TILES: i32 = 4;
+    const TILE: f32 = 3.0;
+    let side = TILES as f32 * TILE;
+    let min = rect.center() - egui::vec2(side * 0.5, side * 0.5);
+    let light = if highlighted {
+        egui::Color32::from_gray(255)
+    } else {
+        egui::Color32::from_gray(225)
+    };
+    let dark = if highlighted {
+        egui::Color32::from_gray(165)
+    } else {
+        egui::Color32::from_gray(105)
+    };
+    for y in 0..TILES {
+        for x in 0..TILES {
+            let color = if (x + y) % 2 == 0 { light } else { dark };
+            let tile = egui::Rect::from_min_size(
+                min + egui::vec2(x as f32 * TILE, y as f32 * TILE),
+                egui::vec2(TILE, TILE),
+            );
+            ui.painter().rect_filled(tile, 0.0, color);
+        }
+    }
+}
+
 fn footer_icon_button(
     ui: &mut egui::Ui,
     theme: &UiTheme,
@@ -652,8 +1219,34 @@ fn footer_icon_button(
     angle: f32,
     tooltip: String,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let color = if response.hovered() {
+    footer_icon_button_ex(ui, theme, glyph, font, size, angle, &tooltip, false, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn footer_icon_button_ex(
+    ui: &mut egui::Ui,
+    theme: &UiTheme,
+    glyph: &str,
+    font: egui::FontId,
+    size: egui::Vec2,
+    angle: f32,
+    tooltip: &str,
+    active: bool,
+    enabled: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if active {
+        ui.painter()
+            .rect_filled(rect, 4.0, theme.accent.gamma_multiply(0.22));
+    }
+    let color = if !enabled {
+        egui::Color32::from_gray(90)
+    } else if response.hovered() || active {
         theme.accent
     } else {
         egui::Color32::from_gray(160)
@@ -711,4 +1304,140 @@ pub(crate) enum MenuAction {
     ShowLogs,
     ExportDebugLogs,
     MoveToTrash,
+    CopyImage,
+    CopyFilePath,
+    CopyFileName,
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui;
+
+    /// 工具栏和底栏上出现的每个字形都必须在内置字体里有覆盖，
+    /// 否则用户会看到方框。
+    #[test]
+    fn footer_and_tool_glyphs_are_available() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let font = egui::FontId::proportional(15.0);
+        let mut glyphs: Vec<&str> = crate::editor::Tool::ALL
+            .iter()
+            .map(|tool| tool.glyph())
+            .collect();
+        glyphs.extend([
+            crate::editor::Tool::None.glyph(),
+            "✔",
+            "💾",
+            "⟲",
+            "⟳",
+            "✖",
+            "🗑",
+            "↻",
+            "↺",
+            "✏",
+            "📋",
+            "⚠",
+            "…",
+        ]);
+        ctx.fonts(|fonts| {
+            for glyph in glyphs {
+                assert!(
+                    fonts.has_glyphs(&font, glyph),
+                    "内置字体缺少字形 {glyph}，会显示成方框"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn tool_options_popup_sits_above_the_tool_button() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let ctx = egui::Context::default();
+        let texture = ctx.load_texture(
+            "test",
+            egui::ColorImage {
+                size: [1, 1],
+                pixels: vec![egui::Color32::BLACK],
+            },
+            egui::TextureOptions::NEAREST,
+        );
+        let mut session = crate::editor::EditSession::new(
+            PathBuf::from("test.png"),
+            Arc::new(image::RgbaImage::new(100, 100)),
+            texture,
+            crate::editor::EditorSettings::default(),
+            (0, None),
+        );
+        session.tool = crate::editor::Tool::Arrow;
+        let theme = crate::theme::UiTheme::teal_dark();
+        let anchor =
+            egui::Rect::from_min_size(egui::pos2(900.0, 700.0), egui::vec2(20.0, 18.0));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 760.0),
+            )),
+            ..Default::default()
+        };
+        // 第一帧只做尺寸测量，第二帧才是稳定位置。
+        for _ in 0..2 {
+            let _ = ctx.run(input.clone(), |ctx| {
+                super::draw_edit_options(ctx, 0, &mut session, &theme, anchor);
+            });
+        }
+
+        let rect = ctx
+            .memory(|memory| memory.area_rect(egui::Id::new(("edit_options", 0))))
+            .expect("工具配置浮框应已布局");
+        assert!(
+            (rect.center().x - anchor.center().x).abs() < 0.5,
+            "浮框未水平居中对齐按钮: {rect:?} vs {anchor:?}"
+        );
+        assert!(
+            rect.bottom() <= anchor.top(),
+            "浮框应完全位于按钮上方: {rect:?} vs {anchor:?}"
+        );
+        assert!(
+            (anchor.top() - rect.bottom() - 6.0).abs() < 0.5,
+            "浮框与按钮间距应为 6px: {rect:?} vs {anchor:?}"
+        );
+        assert!(rect.top() >= 0.0, "浮框超出屏幕顶部: {rect:?}");
+    }
+
+    #[test]
+    fn copy_menu_sits_above_the_copy_button() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let theme = crate::theme::UiTheme::teal_dark();
+        let popup_id = egui::Id::new(("copy_menu", 0));
+        ctx.memory_mut(|memory| memory.open_popup(popup_id));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 760.0),
+            )),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let _ = ctx.run(input.clone(), |ctx| {
+                egui::Area::new(egui::Id::new("copy_anchor"))
+                    .fixed_pos(egui::pos2(900.0, 700.0))
+                    .show(ctx, |ui| {
+                        let _ = super::copy_button(ui, 0, &theme);
+                    });
+            });
+        }
+
+        let rect = ctx
+            .memory(|memory| memory.area_rect(popup_id))
+            .expect("复制菜单应已布局");
+        assert!(rect.bottom() <= 700.5, "复制菜单应位于按钮上方: {rect:?}");
+        assert!(rect.top() >= 0.0, "复制菜单超出屏幕顶部: {rect:?}");
+        assert!(
+            rect.left() >= 0.0 && rect.right() <= 1200.0,
+            "复制菜单超出屏幕: {rect:?}"
+        );
+    }
 }

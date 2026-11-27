@@ -68,6 +68,7 @@ On macOS, use **Cmd** instead of **Ctrl**.
 | Ctrl+1 / Ctrl+2 | Single / dual pane |
 | Ctrl+O | Open file |
 | Ctrl+Shift+O | Open folder |
+| Ctrl+C | Copy the current image (with unsaved edits while editing) |
 | Delete (also Cmd+Backspace on macOS) | Move the current image to the Trash |
 | Ctrl+W | Close images |
 | Ctrl+Q | Quit |

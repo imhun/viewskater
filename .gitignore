@@ -30,3 +30,6 @@ benchmarks/
 
 # Internal working notes (local only)
 docs/internal/
+
+# Local scratch files (install backups, GUI probes, logs)
+tmp/

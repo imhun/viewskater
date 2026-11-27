@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
+use crate::editor::EditorSettings;
 use crate::menu::toggle_switch;
 use crate::theme::UiTheme;
 
@@ -375,6 +376,8 @@ pub struct AppSettings {
     pub metadata_panel_width: f32,
     /// Whether the panel's All EXIF list is expanded.
     pub metadata_all_exif_open: bool,
+    /// 图片编辑工具的默认样式。
+    pub editor: EditorSettings,
 }
 
 impl Default for AppSettings {
@@ -399,6 +402,7 @@ impl Default for AppSettings {
             show_metadata_panel: false,
             metadata_panel_width: crate::metadata_panel::DEFAULT_WIDTH,
             metadata_all_exif_open: false,
+            editor: EditorSettings::default(),
         }
     }
 }

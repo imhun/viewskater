@@ -1,5 +1,7 @@
 mod bench;
+mod copy;
 mod culling;
+mod edit;
 pub(crate) mod handlers;
 
 use std::collections::VecDeque;
@@ -31,26 +33,6 @@ const SCREEN_PREVIEW_UI_RATIO: f32 = 5.0;
 
 /// Scroll options
 const SCROLL_ZOOM_SPEED: f32 = 1.0 / 200.0;
-
-#[cfg(target_os = "windows")]
-const CJK_PATHS: [&str; 2] = [
-    "C:\\Windows\\Fonts\\msyh.ttc",
-    "C:\\Windows\\Fonts\\simsun.ttc",
-];
-
-#[cfg(target_os = "linux")]
-const CJK_PATHS: [&str; 3] = [
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-];
-
-#[cfg(target_os = "macos")]
-const CJK_PATHS: [&str; 3] = [
-    "/System/Library/Fonts/PingFang.ttc",
-    "/System/Library/Fonts/STHeiti Light.ttc",
-    "/System/Library/Fonts/Hiragino Sans GB.ttc",
-];
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DualPaneMode {
@@ -104,9 +86,9 @@ fn paint_preview_popup(
 
     let label_text = format!("{} / {max_images}", cursor_index + 1);
     let label_font = egui::FontId::proportional(14.0);
-    let label_galley = ui.ctx().fonts(|f| {
-        f.layout_no_wrap(label_text, label_font, style.visuals.text_color())
-    });
+    let label_galley = ui
+        .ctx()
+        .fonts(|f| f.layout_no_wrap(label_text, label_font, style.visuals.text_color()));
 
     let inner_w = ui_width.max(label_galley.size().x);
     let inner_h = ui_height + 4.0 + label_galley.size().y;
@@ -117,10 +99,14 @@ fn paint_preview_popup(
     let frame_w = ml + inner_w + mr;
     let frame_h = mt + inner_h + mb;
 
-    let preview_x = (layout.hover_pos.x - frame_w / 2.0)
-        .clamp(layout.screen_rect.left(), layout.screen_rect.right() - frame_w);
-    let preview_y = (layout.slider_rect.top() - frame_h - 8.0)
-        .clamp(layout.screen_rect.top(), layout.screen_rect.bottom() - frame_h);
+    let preview_x = (layout.hover_pos.x - frame_w / 2.0).clamp(
+        layout.screen_rect.left(),
+        layout.screen_rect.right() - frame_w,
+    );
+    let preview_y = (layout.slider_rect.top() - frame_h - 8.0).clamp(
+        layout.screen_rect.top(),
+        layout.screen_rect.bottom() - frame_h,
+    );
 
     let frame_rect = egui::Rect::from_min_size(
         egui::pos2(preview_x, preview_y),
@@ -128,12 +114,16 @@ fn paint_preview_popup(
     );
 
     // Paint on a tooltip layer to avoid hit-testing interference
-    let layer_id = egui::LayerId::new(
-        egui::Order::Tooltip, egui::Id::new("slider_preview"),
-    );
+    let layer_id = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("slider_preview"));
     let painter = ui.ctx().layer_painter(layer_id);
 
-    painter.rect(frame_rect, corner_radius, fill, stroke, egui::epaint::StrokeKind::Outside);
+    painter.rect(
+        frame_rect,
+        corner_radius,
+        fill,
+        stroke,
+        egui::epaint::StrokeKind::Outside,
+    );
 
     let content_min = frame_rect.min + egui::vec2(ml, mt);
     let img_center = egui::pos2(
@@ -276,28 +266,47 @@ pub(crate) fn paint_nav_slider(
         let cursor_index = (max as f32 * cursor_t).round() as usize;
         if let Some(pane) = panes.get_mut(0) {
             let nav_active = ui.ctx().input(|i| {
-                i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight)
-                || i.key_down(egui::Key::A) || i.key_down(egui::Key::D)
+                i.key_down(egui::Key::ArrowLeft)
+                    || i.key_down(egui::Key::ArrowRight)
+                    || i.key_down(egui::Key::A)
+                    || i.key_down(egui::Key::D)
             });
-            if cursor_index < pane.image_paths.len() && !response.dragged() && !nav_active && show_preview {
+            if cursor_index < pane.image_paths.len()
+                && !response.dragged()
+                && !nav_active
+                && show_preview
+            {
                 if let Some(tc) = pane.thumbnail_cache.as_mut() {
                     preview_active = true;
                     preview_cursor_index = Some(cursor_index);
                     let layout = PreviewLayout {
-                        hover_pos: pos, slider_rect: rect, screen_rect,
-                        width: ui_width, height: ui_height,
+                        hover_pos: pos,
+                        slider_rect: rect,
+                        screen_rect,
+                        width: ui_width,
+                        height: ui_height,
                     };
                     preview_exact = paint_preview_popup(
-                        ui, tc, cursor_index, max_images,
+                        ui,
+                        tc,
+                        cursor_index,
+                        max_images,
                         &pane.image_paths[cursor_index],
-                        &layout, preview_stale_since,
+                        &layout,
+                        preview_stale_since,
                     );
                 }
             }
         }
     }
 
-    SliderResult { target, released, preview_active, preview_cursor_index, preview_exact }
+    SliderResult {
+        target,
+        released,
+        preview_active,
+        preview_cursor_index,
+        preview_exact,
+    }
 }
 
 pub struct App {
@@ -334,6 +343,10 @@ pub struct App {
     /// Last geometry seen while the window was in its normal state. This is
     /// what gets persisted for the next launch.
     window_geometry: Option<NormalWindowGeometry>,
+    /// 编辑会话的全局状态：未保存提示、后台保存任务。
+    pub(crate) edit_state: edit::EditState,
+    /// 复制图片的后台任务，避免大图解码阻塞 UI。
+    pub(crate) copy_state: copy::CopyState,
 }
 
 impl App {
@@ -379,6 +392,8 @@ impl App {
             metadata_panel: Default::default(),
             metadata_panel_rect: None,
             window_geometry: None,
+            edit_state: edit::EditState::default(),
+            copy_state: copy::CopyState::default(),
         };
 
         if !paths.is_empty() {
@@ -414,16 +429,20 @@ impl App {
 
         let mut fonts = egui::FontDefinitions::default();
         let mut cjk_loaded = false;
-        for path in &CJK_PATHS {
+        for path in crate::fonts::cjk_paths() {
             if let Ok(data) = std::fs::read(path) {
                 fonts.font_data.insert(
                     "cjk_fallback".to_string(),
                     egui::FontData::from_owned(data).into(),
                 );
-                fonts.families.entry(egui::FontFamily::Monospace)
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Monospace)
                     .or_default()
                     .push("cjk_fallback".to_string());
-                fonts.families.entry(egui::FontFamily::Proportional)
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
                     .or_default()
                     .push("cjk_fallback".to_string());
                 cjk_loaded = true;
@@ -435,7 +454,8 @@ impl App {
         } else {
             cc.egui_ctx.set_fonts(fonts);
         }
-        cc.egui_ctx.options_mut(|o| o.scroll_zoom_speed = SCROLL_ZOOM_SPEED);
+        cc.egui_ctx
+            .options_mut(|o| o.scroll_zoom_speed = SCROLL_ZOOM_SPEED);
 
         app
     }
@@ -459,7 +479,9 @@ impl App {
                 format!("Left: {} | Right: {}", left, right)
             }
         } else {
-            self.panes.first().and_then(name)
+            self.panes
+                .first()
+                .and_then(name)
                 .unwrap_or_else(|| "ViewSkater".to_string())
         }
     }
@@ -506,7 +528,19 @@ impl App {
         let now = Instant::now();
         let bench_drag = self.bench.slider.as_ref().and_then(|b| b.drag(now));
         let result = egui::TopBottomPanel::bottom("nav")
-            .show(ctx, |ui| paint_nav_slider(ui, current_idx, max_images, accent, &mut self.panes, &mut stale_since, preview, bench_t, bench_drag))
+            .show(ctx, |ui| {
+                paint_nav_slider(
+                    ui,
+                    current_idx,
+                    max_images,
+                    accent,
+                    &mut self.panes,
+                    &mut stale_since,
+                    preview,
+                    bench_t,
+                    bench_drag,
+                )
+            })
             .inner;
         self.preview_stale_since = stale_since;
 
@@ -628,16 +662,14 @@ impl App {
 
                     // Pane images
                     let left_interacted = ui
-                        .allocate_new_ui(
-                            egui::UiBuilder::new().max_rect(left_rect),
-                            |ui| first[0].show_content(ui),
-                        )
+                        .allocate_new_ui(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+                            first[0].show_content(ui)
+                        })
                         .inner;
                     let right_interacted = ui
-                        .allocate_new_ui(
-                            egui::UiBuilder::new().max_rect(right_rect),
-                            |ui| rest[0].show_content(ui),
-                        )
+                        .allocate_new_ui(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                            rest[0].show_content(ui)
+                        })
                         .inner;
 
                     // Sync zoom/pan across panes
@@ -792,6 +824,11 @@ impl eframe::App for App {
         // Force dark theme every frame (egui_winit can reapply system theme on macOS)
         self.theme.apply_to_visuals(ctx);
 
+        // 编辑后台任务和窗口关闭拦截。
+        self.poll_edit_jobs(ctx);
+        self.poll_copy_job(ctx);
+        self.handle_close_request(ctx);
+
         // On first launch (no persisted state), resize to achieve the target
         // physical pixel size. egui's with_inner_size uses logical points, so
         // on scaled displays (e.g. 1.25x) 1280x720 logical becomes 1600x900
@@ -799,10 +836,8 @@ impl eframe::App for App {
         if self.needs_dpi_resize {
             if let Some(ppp) = ctx.input(|i| i.viewport().native_pixels_per_point) {
                 if (ppp - 1.0).abs() > 0.01 {
-                    let logical = egui::vec2(
-                        DEFAULT_WINDOW_WIDTH / ppp,
-                        DEFAULT_WINDOW_HEIGHT / ppp,
-                    );
+                    let logical =
+                        egui::vec2(DEFAULT_WINDOW_WIDTH / ppp, DEFAULT_WINDOW_HEIGHT / ppp);
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(logical));
                 }
             }
@@ -820,8 +855,10 @@ impl eframe::App for App {
             pane.poll_animation();
         }
 
-        self.handle_external_open_requests(ctx);
-        self.handle_dropped_files(ctx);
+        if !self.edit_busy() {
+            self.handle_external_open_requests(ctx);
+            self.handle_dropped_files(ctx);
+        }
         if self.bench.nav.is_some() {
             // The benchmark is the keyboard for the duration of the run.
             self.tick_nav_bench(ctx);
@@ -850,7 +887,10 @@ impl eframe::App for App {
 
         // Compute cache memory breakdown for FPS overlay
         let cache_mb = if self.settings.show_fps {
-            let (lru, sw) = self.panes.first().map_or((0.0, 0.0), |p| p.cache_memory_mb());
+            let (lru, sw) = self
+                .panes
+                .first()
+                .map_or((0.0, 0.0), |p| p.cache_memory_mb());
             Some((lru, sw))
         } else {
             None
@@ -885,7 +925,15 @@ impl eframe::App for App {
                 self.settings.save();
             }
             if self.current_sort != sort_snapshot {
-                self.reload_sorted_panes(ctx);
+                if self.active_edit_pane().is_some() {
+                    self.current_sort = sort_snapshot;
+                    self.show_toast(
+                        "Finish editing before changing the sort order".to_string(),
+                        true,
+                    );
+                } else {
+                    self.reload_sorted_panes(ctx);
+                }
             }
             self.handle_menu_action(action, ctx);
         } else {
@@ -927,28 +975,46 @@ impl eframe::App for App {
             self.metadata_panel.filter_has_focus = false;
         }
 
-        // Footer — in fullscreen, revealed when cursor near bottom edge
-        if self.settings.show_footer && (!is_fullscreen || cursor_near_bottom) {
+        // Footer — in fullscreen, revealed when cursor near bottom edge.
+        // 编辑模式下始终显示，避免工具栏消失。
+        let editing = self.panes.iter().any(|pane| pane.is_editing());
+        if (self.settings.show_footer && (!is_fullscreen || cursor_near_bottom)) || editing {
             let action = menu::show_footer(
                 ctx,
-                &self.panes,
+                &mut self.panes,
                 self.divider_fraction,
                 self.settings.show_footer_buttons,
                 &self.theme,
             );
             if let Some(action) = action {
                 match action {
-                    menu::FooterAction::RotateLeft(pane_idx) => {
-                        self.rotate_pane(pane_idx, false)
+                    menu::FooterAction::RotateLeft(pane_idx) => self.rotate_pane(pane_idx, false),
+                    menu::FooterAction::RotateRight(pane_idx) => self.rotate_pane(pane_idx, true),
+                    menu::FooterAction::CopyImage(pane_idx) => self.copy_image_pane(pane_idx, ctx),
+                    menu::FooterAction::CopyFilePath(pane_idx) => {
+                        self.copy_file_path_pane(pane_idx, ctx)
                     }
-                    menu::FooterAction::RotateRight(pane_idx) => {
-                        self.rotate_pane(pane_idx, true)
+                    menu::FooterAction::CopyFileName(pane_idx) => {
+                        self.copy_file_name_pane(pane_idx, ctx)
                     }
-                    menu::FooterAction::Trash(pane_idx) => {
-                        self.trash_pane_image(pane_idx, ctx)
+                    menu::FooterAction::Trash(pane_idx) => self.trash_pane_image(pane_idx, ctx),
+                    menu::FooterAction::BeginEdit(pane_idx) => {
+                        self.guard_edit(edit::DeferredAction::BeginEdit(pane_idx), ctx);
+                    }
+                    menu::FooterAction::EndEdit(pane_idx) => {
+                        self.request_save_prompt(pane_idx, edit::SaveIntent::ExitEdit, ctx);
+                    }
+                    menu::FooterAction::SelectTool(pane_idx, tool) => {
+                        self.select_edit_tool(pane_idx, tool, ctx);
+                    }
+                    menu::FooterAction::Undo(pane_idx) => self.edit_undo(pane_idx, ctx),
+                    menu::FooterAction::Redo(pane_idx) => self.edit_redo(pane_idx, ctx),
+                    menu::FooterAction::Save(pane_idx) => {
+                        self.request_save_prompt(pane_idx, edit::SaveIntent::KeepEditing, ctx);
                     }
                 }
             }
+            self.sync_editor_settings();
         }
 
         // Slider panel — in fullscreen, revealed when cursor near bottom edge
@@ -971,21 +1037,18 @@ impl eframe::App for App {
         if is_fullscreen && self.settings.show_fps {
             let fps = self.perf.fps_text(cache_mb);
             let screen = ctx.screen_rect();
-            let right = self.metadata_panel_rect.map_or(screen.max.x, |rect| rect.min.x);
+            let right = self
+                .metadata_panel_rect
+                .map_or(screen.max.x, |rect| rect.min.x);
             let font = egui::FontId::monospace(14.0);
             let color = egui::Color32::from_rgba_unmultiplied(220, 220, 220, 200);
             let bg = egui::Color32::from_rgba_unmultiplied(0, 0, 0, 140);
             let galley = ctx.fonts(|f| f.layout_no_wrap(fps, font, color));
             let text_size = galley.size();
             let margin = 8.0;
-            let pos = egui::pos2(
-                right - text_size.x - margin * 2.0,
-                screen.min.y + margin,
-            );
-            let bg_rect = egui::Rect::from_min_size(
-                pos,
-                text_size + egui::vec2(margin * 2.0, margin),
-            );
+            let pos = egui::pos2(right - text_size.x - margin * 2.0, screen.min.y + margin);
+            let bg_rect =
+                egui::Rect::from_min_size(pos, text_size + egui::vec2(margin * 2.0, margin));
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::new("fullscreen_fps"),
@@ -1004,13 +1067,24 @@ impl eframe::App for App {
         }
 
         // Settings modal — auto-saves on any change inside the modal.
-        let settings_changes =
-            settings::show_settings_modal(ctx, &mut self.settings, &mut self.show_settings, &self.theme);
+        let settings_changes = settings::show_settings_modal(
+            ctx,
+            &mut self.settings,
+            &mut self.show_settings,
+            &self.theme,
+        );
         if settings_changes.pane_settings {
             self.apply_settings_to_caches();
             // also reload panes but ensure image discovery options are updated
             self.current_sort = self.settings.image_discovery_options.sort_order;
-            self.reload_sorted_panes(ctx);
+            if self.active_edit_pane().is_some() {
+                self.show_toast(
+                    "Finish editing before changing image discovery settings".to_string(),
+                    true,
+                );
+            } else {
+                self.reload_sorted_panes(ctx);
+            }
         }
 
         // About modal (on top of everything)
@@ -1018,6 +1092,7 @@ impl eframe::App for App {
 
         self.paint_toast(ctx);
         self.show_permanent_delete_modal(ctx);
+        self.show_save_prompt(ctx);
     }
 
     /// Called by eframe on exit and at its autosave interval, after it has
